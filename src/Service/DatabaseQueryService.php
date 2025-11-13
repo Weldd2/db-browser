@@ -11,9 +11,9 @@ class DatabaseQueryService
     ) {
     }
 
-    public function executeQuery(string $query, ?string $searchPath = null): array
+    public function executeQuery(string $query, ?string $searchPath = null, ?string $tabId = null): array
     {
-        $connection = $this->connectionService->getConnection();
+        $connection = $this->connectionService->getConnection($tabId);
         $startTime = microtime(true);
 
         try {

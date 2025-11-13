@@ -245,7 +245,8 @@ const canProceed = computed(() => {
     case 'connection':
       return !!selectedConnectionName.value
     case 'user':
-      return !!selectedUsername.value && !!userPassword.value
+      // Can proceed if username is selected (password already saved for existing users)
+      return !!selectedUsername.value
     case 'database':
       return !!selectedDatabase.value
     default:

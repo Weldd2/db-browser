@@ -184,12 +184,12 @@
 
     <!-- History Dialog -->
     <Dialog :open="showHistory" @update:open="showHistory = $event">
-      <DialogContent class="max-w-2xl max-h-[80vh] overflow-auto flex flex-col">
+      <DialogContent class="max-w-2xl max-h-[80vh] flex flex-col">
         <DialogHeader>
           <DialogTitle>Historique des requêtes</DialogTitle>
           <DialogDescription> Les 50 dernières requêtes exécutées </DialogDescription>
         </DialogHeader>
-        <ScrollArea class="flex-1 pr-4">
+        <ScrollArea style="overflow: auto !important" class="flex-1 pr-4">
           <div class="space-y-3">
             <Card
               v-for="item in queryStore.queryHistory"

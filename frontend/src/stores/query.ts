@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import type { QueryResult, QueryHistoryItem, MultipleQueryResult } from '@/types'
 import { apiService } from '@/services/api'
+import { useTabsStore } from './tabs'
 
 export const useQueryStore = defineStore('query', () => {
   const currentQuery = ref('')
@@ -17,12 +18,15 @@ export const useQueryStore = defineStore('query', () => {
       return
     }
 
+    const tabsStore = useTabsStore()
+    const tabId = tabsStore.activeTabId
+
     isExecuting.value = true
     error.value = null
     const startTime = Date.now()
 
     try {
-      const result = await apiService.executeQuery(query, searchPath.value || undefined)
+      const result = await apiService.executeQuery(query, searchPath.value || undefined, tabId || undefined)
       queryResult.value = result
 
       // Gérer l'historique différemment pour les requêtes multiples

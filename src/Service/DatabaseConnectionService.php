@@ -8,28 +8,39 @@ use Symfony\Component\HttpFoundation\RequestStack;
 
 class DatabaseConnectionService
 {
-    private ?Connection $connection = null;
+    private array $connections = []; // tabId => Connection
+    private const SESSION_KEY_CONNECTIONS = 'db_connections';
+    private const SESSION_KEY_ACTIVE_CONNECTIONS = 'db_active_connections'; // tabId => connection info
 
     public function __construct(
         private readonly RequestStack $requestStack
     ) {
     }
 
+    /**
+     * Test a connection without persisting it
+     */
     public function testConnection(
         string $host,
         int $port,
-        string $database,
         string $username,
-        string $password
+        string $password,
+        ?string $database = null
     ): bool {
         $connectionParams = [
             'driver' => 'pdo_pgsql',
             'host' => $host,
             'port' => $port,
-            'dbname' => $database,
             'user' => $username,
             'password' => $password,
         ];
+
+        // Connect to default 'postgres' database for testing if no database specified
+        if ($database !== null) {
+            $connectionParams['dbname'] = $database;
+        } else {
+            $connectionParams['dbname'] = 'postgres';
+        }
 
         try {
             $connection = DriverManager::getConnection($connectionParams);
@@ -41,79 +52,250 @@ class DatabaseConnectionService
         }
     }
 
-    public function setConnection(
-        string $host,
-        int $port,
-        string $database,
-        string $username,
-        string $password
-    ): void {
-        $connectionParams = [
-            'driver' => 'pdo_pgsql',
+    /**
+     * Save a connection configuration (host/port)
+     */
+    public function saveConnection(string $connectionName, string $host, int $port): void
+    {
+        $session = $this->requestStack->getSession();
+        $connections = $session->get(self::SESSION_KEY_CONNECTIONS, []);
+
+        $connections[$connectionName] = [
             'host' => $host,
             'port' => $port,
+            'users' => [] // Store users used with this connection
+        ];
+
+        $session->set(self::SESSION_KEY_CONNECTIONS, $connections);
+    }
+
+    /**
+     * Get all saved connections
+     */
+    public function getConnections(): array
+    {
+        $session = $this->requestStack->getSession();
+        return $session->get(self::SESSION_KEY_CONNECTIONS, []);
+    }
+
+    /**
+     * Save a user for a specific connection
+     */
+    public function saveUser(string $connectionName, string $username, string $password): void
+    {
+        $session = $this->requestStack->getSession();
+        $connections = $session->get(self::SESSION_KEY_CONNECTIONS, []);
+
+        if (!isset($connections[$connectionName])) {
+            throw new \RuntimeException("Connection '$connectionName' not found");
+        }
+
+        // Add user to the connection if not already present
+        if (!in_array($username, $connections[$connectionName]['users'])) {
+            $connections[$connectionName]['users'][] = $username;
+        }
+
+        // Store the password separately (indexed by connection:user)
+        $userKey = $connectionName . ':' . $username;
+        $session->set('user_password_' . $userKey, $password);
+
+        $session->set(self::SESSION_KEY_CONNECTIONS, $connections);
+    }
+
+    /**
+     * Get users for a specific connection
+     */
+    public function getUsersForConnection(string $connectionName): array
+    {
+        $connections = $this->getConnections();
+        return $connections[$connectionName]['users'] ?? [];
+    }
+
+    /**
+     * Set the active connection (connection + user + database) for a specific tab
+     */
+    public function setActiveConnection(string $connectionName, string $username, string $database, ?string $tabId = null): void
+    {
+        $session = $this->requestStack->getSession();
+        $connections = $session->get(self::SESSION_KEY_CONNECTIONS, []);
+
+        if (!isset($connections[$connectionName])) {
+            throw new \RuntimeException("Connection '$connectionName' not found");
+        }
+
+        $connection = $connections[$connectionName];
+        $userKey = $connectionName . ':' . $username;
+        $password = $session->get('user_password_' . $userKey);
+
+        if (!$password) {
+            throw new \RuntimeException("No password found for user '$username' on connection '$connectionName'");
+        }
+
+        // Create actual connection
+        $connectionParams = [
+            'driver' => 'pdo_pgsql',
+            'host' => $connection['host'],
+            'port' => $connection['port'],
             'dbname' => $database,
             'user' => $username,
             'password' => $password,
         ];
 
         try {
-            $this->connection = DriverManager::getConnection($connectionParams);
-            // Test the connection by executing a simple query
-            $this->connection->executeQuery('SELECT 1');
+            $newConnection = DriverManager::getConnection($connectionParams);
+            $newConnection->executeQuery('SELECT 1');
 
-            // Stocker les paramètres de connexion dans la session
-            $session = $this->requestStack->getSession();
-            $session->set('db_connection', [
-                'host' => $host,
-                'port' => $port,
-                'database' => $database,
+            $tabKey = $tabId ?? 'default';
+            $this->connections[$tabKey] = $newConnection;
+
+            // Store connection info in session
+            $activeConnections = $session->get(self::SESSION_KEY_ACTIVE_CONNECTIONS, []);
+            $activeConnections[$tabKey] = [
+                'connectionName' => $connectionName,
                 'username' => $username,
-                'password' => $password,
-            ]);
+                'database' => $database,
+            ];
+            $session->set(self::SESSION_KEY_ACTIVE_CONNECTIONS, $activeConnections);
         } catch (\Exception $e) {
             throw new \RuntimeException('Failed to establish connection: ' . $e->getMessage());
         }
     }
 
-    public function getConnection(): Connection
+    /**
+     * Get the active database connection for a specific tab
+     */
+    public function getConnection(?string $tabId = null): Connection
     {
-        if ($this->connection !== null && $this->connection->isConnected()) {
-            return $this->connection;
+        $tabKey = $tabId ?? 'default';
+
+        if (isset($this->connections[$tabKey]) && $this->connections[$tabKey]->isConnected()) {
+            return $this->connections[$tabKey];
         }
 
-        // Récupérer la connexion depuis la session
         $session = $this->requestStack->getSession();
-        $connectionData = $session->get('db_connection');
+        $activeConnections = $session->get(self::SESSION_KEY_ACTIVE_CONNECTIONS, []);
 
-        if (!$connectionData) {
-            throw new \RuntimeException('No active connection. Please connect first.');
+        if (!isset($activeConnections[$tabKey])) {
+            throw new \RuntimeException('No active connection for this tab. Please connect first.');
         }
 
-        $this->setConnection(
-            $connectionData['host'],
-            $connectionData['port'],
-            $connectionData['database'],
-            $connectionData['username'],
-            $connectionData['password']
+        $activeConnection = $activeConnections[$tabKey];
+
+        // Reconnect using stored info
+        $this->setActiveConnection(
+            $activeConnection['connectionName'],
+            $activeConnection['username'],
+            $activeConnection['database'],
+            $tabId
         );
 
-        return $this->connection;
+        return $this->connections[$tabKey];
     }
 
-    public function disconnect(): void
+    /**
+     * Get active connection info for a specific tab
+     */
+    public function getActiveConnectionInfo(?string $tabId = null): ?array
     {
-        // Simply remove the connection reference
-        // The connection will be closed automatically by PHP garbage collector
-        $this->connection = null;
-
         $session = $this->requestStack->getSession();
-        $session->remove('db_connection');
+        $activeConnections = $session->get(self::SESSION_KEY_ACTIVE_CONNECTIONS, []);
+        $tabKey = $tabId ?? 'default';
+        return $activeConnections[$tabKey] ?? null;
     }
 
-    public function isConnected(): bool
+    /**
+     * List available databases for current connection
+     */
+    public function listDatabases(string $connectionName, string $username): array
     {
         $session = $this->requestStack->getSession();
-        return $session->has('db_connection');
+        $connections = $session->get(self::SESSION_KEY_CONNECTIONS, []);
+
+        if (!isset($connections[$connectionName])) {
+            throw new \RuntimeException("Connection '$connectionName' not found");
+        }
+
+        $connection = $connections[$connectionName];
+        $userKey = $connectionName . ':' . $username;
+        $password = $session->get('user_password_' . $userKey);
+
+        if (!$password) {
+            throw new \RuntimeException("No password found for user '$username'");
+        }
+
+        // Connect to postgres database to list all databases
+        $connectionParams = [
+            'driver' => 'pdo_pgsql',
+            'host' => $connection['host'],
+            'port' => $connection['port'],
+            'dbname' => 'postgres',
+            'user' => $username,
+            'password' => $password,
+        ];
+
+        try {
+            $conn = DriverManager::getConnection($connectionParams);
+            $result = $conn->executeQuery(
+                "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname"
+            );
+
+            return array_map(fn($row) => $row['datname'], $result->fetchAllAssociative());
+        } catch (\Exception $e) {
+            throw new \RuntimeException('Failed to list databases: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Switch to a different database for a specific tab
+     */
+    public function switchDatabase(string $database, ?string $tabId = null): void
+    {
+        $session = $this->requestStack->getSession();
+        $activeConnections = $session->get(self::SESSION_KEY_ACTIVE_CONNECTIONS, []);
+        $tabKey = $tabId ?? 'default';
+
+        if (!isset($activeConnections[$tabKey])) {
+            throw new \RuntimeException('No active connection for this tab');
+        }
+
+        $activeConnection = $activeConnections[$tabKey];
+
+        $this->setActiveConnection(
+            $activeConnection['connectionName'],
+            $activeConnection['username'],
+            $database,
+            $tabId
+        );
+    }
+
+    /**
+     * Disconnect a specific tab
+     */
+    public function disconnect(?string $tabId = null): void
+    {
+        $tabKey = $tabId ?? 'default';
+
+        if (isset($this->connections[$tabKey])) {
+            unset($this->connections[$tabKey]);
+        }
+
+        $session = $this->requestStack->getSession();
+        $activeConnections = $session->get(self::SESSION_KEY_ACTIVE_CONNECTIONS, []);
+
+        if (isset($activeConnections[$tabKey])) {
+            unset($activeConnections[$tabKey]);
+            $session->set(self::SESSION_KEY_ACTIVE_CONNECTIONS, $activeConnections);
+        }
+    }
+
+    /**
+     * Check if there's an active connection for a specific tab
+     */
+    public function isConnected(?string $tabId = null): bool
+    {
+        $session = $this->requestStack->getSession();
+        $activeConnections = $session->get(self::SESSION_KEY_ACTIVE_CONNECTIONS, []);
+        $tabKey = $tabId ?? 'default';
+        return isset($activeConnections[$tabKey]);
     }
 }

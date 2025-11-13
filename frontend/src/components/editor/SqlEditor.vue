@@ -187,6 +187,20 @@ onUnmounted(() => {
   editorView?.destroy()
 })
 
+// Watch for external query changes (tab switching)
+watch(() => queryStore.currentQuery, (newQuery) => {
+  if (!editorView) return
+  const currentDoc = editorView.state.doc.toString()
+
+  // Only update if the query is different from current editor content
+  if (newQuery !== currentDoc) {
+    const transaction = editorView.state.update({
+      changes: { from: 0, to: currentDoc.length, insert: newQuery }
+    })
+    editorView.dispatch(transaction)
+  }
+})
+
 watch(vimModeEnabled, (enabled) => {
   if (!editorView) return
 

@@ -5,6 +5,7 @@ namespace App\Controller\Api;
 use App\Service\DatabaseSchemaService;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Annotation\Route;
 
 #[Route('/api', name: 'api_schema_')]
@@ -16,10 +17,12 @@ class SchemaController extends AbstractController
     }
 
     #[Route('/schemas', name: 'list', methods: ['GET'])]
-    public function listSchemas(): JsonResponse
+    public function listSchemas(Request $request): JsonResponse
     {
+        $tabId = $request->query->get('tabId');
+
         try {
-            $schemas = $this->schemaService->listSchemas();
+            $schemas = $this->schemaService->listSchemas($tabId);
 
             return $this->json([
                 'success' => true,
@@ -34,10 +37,12 @@ class SchemaController extends AbstractController
     }
 
     #[Route('/schemas/{schema}/tables', name: 'tables', methods: ['GET'])]
-    public function listTables(string $schema): JsonResponse
+    public function listTables(string $schema, Request $request): JsonResponse
     {
+        $tabId = $request->query->get('tabId');
+
         try {
-            $tables = $this->schemaService->listTables($schema);
+            $tables = $this->schemaService->listTables($schema, $tabId);
 
             return $this->json([
                 'success' => true,
@@ -52,10 +57,12 @@ class SchemaController extends AbstractController
     }
 
     #[Route('/tables/{schema}/{table}', name: 'table_structure', methods: ['GET'])]
-    public function getTableStructure(string $schema, string $table): JsonResponse
+    public function getTableStructure(string $schema, string $table, Request $request): JsonResponse
     {
+        $tabId = $request->query->get('tabId');
+
         try {
-            $structure = $this->schemaService->getTableStructure($schema, $table);
+            $structure = $this->schemaService->getTableStructure($schema, $table, $tabId);
 
             return $this->json([
                 'success' => true,

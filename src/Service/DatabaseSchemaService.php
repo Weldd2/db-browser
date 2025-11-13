@@ -11,9 +11,9 @@ class DatabaseSchemaService
     ) {
     }
 
-    public function listSchemas(): array
+    public function listSchemas(?string $tabId = null): array
     {
-        $connection = $this->connectionService->getConnection();
+        $connection = $this->connectionService->getConnection($tabId);
 
         $sql = "
             SELECT schema_name
@@ -32,9 +32,9 @@ class DatabaseSchemaService
         return $schemas;
     }
 
-    public function listTables(string $schema): array
+    public function listTables(string $schema, ?string $tabId = null): array
     {
-        $connection = $this->connectionService->getConnection();
+        $connection = $this->connectionService->getConnection($tabId);
 
         $sql = "
             SELECT
@@ -64,9 +64,9 @@ class DatabaseSchemaService
         return $tables;
     }
 
-    public function getTableStructure(string $schema, string $table): array
+    public function getTableStructure(string $schema, string $table, ?string $tabId = null): array
     {
-        $connection = $this->connectionService->getConnection();
+        $connection = $this->connectionService->getConnection($tabId);
 
         // Récupérer les colonnes
         $columnsSql = "

@@ -73,49 +73,54 @@ class ApiService {
     return response.data.databases
   }
 
-  async activateConnection(connectionName: string, username: string, database: string): Promise<{ success: boolean; message: string }> {
+  async activateConnection(connectionName: string, username: string, database: string, tabId?: string): Promise<{ success: boolean; message: string }> {
     const response = await this.client.post('/connection/activate', {
       connectionName,
       username,
-      database
+      database,
+      tabId
     })
     return response.data
   }
 
-  async switchDatabase(database: string): Promise<{ success: boolean; message: string }> {
-    const response = await this.client.post('/connection/database/switch', { database })
+  async switchDatabase(database: string, tabId?: string): Promise<{ success: boolean; message: string }> {
+    const response = await this.client.post('/connection/database/switch', { database, tabId })
     return response.data
   }
 
-  async getActiveConnection(): Promise<ActiveConnection | null> {
-    const response = await this.client.get('/connection/active')
+  async getActiveConnection(tabId?: string): Promise<ActiveConnection | null> {
+    const params = tabId ? { tabId } : {}
+    const response = await this.client.get('/connection/active', { params })
     return response.data.connection
   }
 
-  async disconnect(): Promise<{ success: boolean; message: string }> {
-    const response = await this.client.post('/connection/disconnect')
+  async disconnect(tabId?: string): Promise<{ success: boolean; message: string }> {
+    const response = await this.client.post('/connection/disconnect', { tabId })
     return response.data
   }
 
   // Schema endpoints
-  async getSchemas(): Promise<string[]> {
-    const response = await this.client.get('/schemas')
+  async getSchemas(tabId?: string): Promise<string[]> {
+    const params = tabId ? { tabId } : {}
+    const response = await this.client.get('/schemas', { params })
     return response.data.schemas
   }
 
-  async getTables(schema: string): Promise<Table[]> {
-    const response = await this.client.get(`/schemas/${schema}/tables`)
+  async getTables(schema: string, tabId?: string): Promise<Table[]> {
+    const params = tabId ? { tabId } : {}
+    const response = await this.client.get(`/schemas/${schema}/tables`, { params })
     return response.data.tables
   }
 
-  async getTableStructure(schema: string, table: string): Promise<TableStructure> {
-    const response = await this.client.get(`/tables/${schema}/${table}`)
+  async getTableStructure(schema: string, table: string, tabId?: string): Promise<TableStructure> {
+    const params = tabId ? { tabId } : {}
+    const response = await this.client.get(`/tables/${schema}/${table}`, { params })
     return response.data.structure
   }
 
   // Query endpoint
-  async executeQuery(query: string, searchPath?: string): Promise<QueryResult | MultipleQueryResult> {
-    const response = await this.client.post('/query', { query, search_path: searchPath })
+  async executeQuery(query: string, searchPath?: string, tabId?: string): Promise<QueryResult | MultipleQueryResult> {
+    const response = await this.client.post('/query', { query, search_path: searchPath, tabId })
     if (response.data.multiple) {
       return response.data as MultipleQueryResult
     }

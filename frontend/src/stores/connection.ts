@@ -2,10 +2,12 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { SavedConnection, ActiveConnection } from '@/types'
 import { apiService } from '@/services/api'
+import { useTabsStore } from './tabs'
 
 export const useConnectionStore = defineStore('connection', () => {
   const connections = ref<{ [key: string]: SavedConnection }>({})
-  const activeConnection = ref<ActiveConnection | null>(null)
+  const activeConnections = ref<Map<string, ActiveConnection>>(new Map()) // tabId -> ActiveConnection
+  const activeConnection = ref<ActiveConnection | null>(null) // Legacy - current active for compatibility
   const isConnected = ref(false)
   const isConnecting = ref(false)
   const error = ref<string | null>(null)
@@ -88,10 +90,13 @@ export const useConnectionStore = defineStore('connection', () => {
   }
 
   async function activateConnection(connectionName: string, username: string, database: string): Promise<boolean> {
+    const tabsStore = useTabsStore()
+    const tabId = tabsStore.activeTabId
+
     isConnecting.value = true
     error.value = null
     try {
-      const result = await apiService.activateConnection(connectionName, username, database)
+      const result = await apiService.activateConnection(connectionName, username, database, tabId || undefined)
       if (result.success) {
         activeConnection.value = { connectionName, username, database }
         isConnected.value = true
@@ -116,9 +121,12 @@ export const useConnectionStore = defineStore('connection', () => {
   }
 
   async function switchDatabase(database: string): Promise<boolean> {
+    const tabsStore = useTabsStore()
+    const tabId = tabsStore.activeTabId
+
     error.value = null
     try {
-      const result = await apiService.switchDatabase(database)
+      const result = await apiService.switchDatabase(database, tabId || undefined)
       if (result.success && activeConnection.value) {
         activeConnection.value.database = database
 
@@ -136,8 +144,11 @@ export const useConnectionStore = defineStore('connection', () => {
   }
 
   async function disconnect(): Promise<void> {
+    const tabsStore = useTabsStore()
+    const tabId = tabsStore.activeTabId
+
     try {
-      await apiService.disconnect()
+      await apiService.disconnect(tabId || undefined)
     } catch (err: any) {
       console.error('Disconnect error:', err)
     } finally {
@@ -171,9 +182,60 @@ export const useConnectionStore = defineStore('connection', () => {
     }
   }
 
+  // Tab-specific connection management
+  function setTabConnection(tabId: string, connection: ActiveConnection) {
+    activeConnections.value.set(tabId, connection)
+    // Also set as current active for compatibility
+    activeConnection.value = connection
+    isConnected.value = true
+  }
+
+  function getTabConnection(tabId: string): ActiveConnection | null {
+    return activeConnections.value.get(tabId) || null
+  }
+
+  function removeTabConnection(tabId: string) {
+    activeConnections.value.delete(tabId)
+    // If this was the active connection, clear it
+    if (activeConnections.value.size === 0) {
+      activeConnection.value = null
+      isConnected.value = false
+    }
+  }
+
+  async function activateConnectionForTab(
+    tabId: string,
+    connectionName: string,
+    username: string,
+    database: string
+  ): Promise<boolean> {
+    isConnecting.value = true
+    error.value = null
+    try {
+      const result = await apiService.activateConnection(connectionName, username, database)
+      if (result.success) {
+        const connection = { connectionName, username, database }
+        setTabConnection(tabId, connection)
+
+        // Store in localStorage
+        localStorage.setItem('active_connection', JSON.stringify(connection))
+
+        return true
+      }
+      error.value = result.message
+      return false
+    } catch (err: any) {
+      error.value = err.response?.data?.message || err.message || 'Connection failed'
+      return false
+    } finally {
+      isConnecting.value = false
+    }
+  }
+
   return {
     connections,
     activeConnection,
+    activeConnections,
     isConnected,
     isConnecting,
     error,
@@ -187,6 +249,10 @@ export const useConnectionStore = defineStore('connection', () => {
     activateConnection,
     switchDatabase,
     disconnect,
-    loadActiveConnection
+    loadActiveConnection,
+    setTabConnection,
+    getTabConnection,
+    removeTabConnection,
+    activateConnectionForTab
   }
 })

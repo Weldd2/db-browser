@@ -30,6 +30,7 @@ class QueryController extends AbstractController
 
         $query = trim($data['query']);
         $searchPath = $data['search_path'] ?? null;
+        $tabId = $data['tabId'] ?? null;
 
         // Supporter les requêtes multiples
         $statements = $this->splitStatements($query);
@@ -44,7 +45,7 @@ class QueryController extends AbstractController
         // Si une seule requête, retourner le format classique
         if (count($statements) === 1) {
             try {
-                $result = $this->queryService->executeQuery($statements[0], $searchPath);
+                $result = $this->queryService->executeQuery($statements[0], $searchPath, $tabId);
                 return $this->json([
                     'success' => true,
                     'result' => $result
@@ -67,7 +68,7 @@ class QueryController extends AbstractController
 
         foreach ($statements as $index => $statement) {
             try {
-                $result = $this->queryService->executeQuery($statement, $searchPath);
+                $result = $this->queryService->executeQuery($statement, $searchPath, $tabId);
                 $totalTime += $result['execution_time'];
                 $results[] = [
                     'success' => true,
