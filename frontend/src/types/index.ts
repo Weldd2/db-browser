@@ -6,6 +6,19 @@ export interface DatabaseConnection {
   password: string
 }
 
+export interface SavedConnection {
+  name: string
+  host: string
+  port: number
+  users: string[]
+}
+
+export interface ActiveConnection {
+  connectionName: string
+  username: string
+  database: string
+}
+
 export interface Schema {
   name: string
 }

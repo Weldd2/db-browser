@@ -1,7 +1,7 @@
 <template>
   <div class="h-screen w-screen overflow-hidden dark">
-    <!-- Connection form modal -->
-    <ConnectionForm v-if="!connectionStore.isConnected" @connected="handleConnected" />
+    <!-- Connection wizard modal -->
+    <ConnectionWizard v-if="!connectionStore.isConnected" @connected="handleConnected" />
 
     <!-- Main layout -->
     <div v-else class="h-full flex">
@@ -30,7 +30,7 @@
 import { onMounted } from 'vue'
 import { useConnectionStore } from '@/stores/connection'
 import { useQueryStore } from '@/stores/query'
-import ConnectionForm from '@/components/connection/ConnectionForm.vue'
+import ConnectionWizard from '@/components/connection/ConnectionWizard.vue'
 import SchemaSidebar from '@/components/schema/SchemaSidebar.vue'
 import SqlEditor from '@/components/editor/SqlEditor.vue'
 import QueryResults from '@/components/results/QueryResults.vue'
@@ -38,9 +38,10 @@ import QueryResults from '@/components/results/QueryResults.vue'
 const connectionStore = useConnectionStore()
 const queryStore = useQueryStore()
 
-onMounted(() => {
-  // Load query history on startup
+onMounted(async () => {
+  // Load query history and check for active connection
   queryStore.loadHistory()
+  await connectionStore.loadActiveConnection()
 })
 
 function handleConnected() {

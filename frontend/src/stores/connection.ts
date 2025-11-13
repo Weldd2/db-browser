@@ -1,20 +1,67 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import type { DatabaseConnection } from '@/types'
+import type { SavedConnection, ActiveConnection } from '@/types'
 import { apiService } from '@/services/api'
 
 export const useConnectionStore = defineStore('connection', () => {
-  const connectionData = ref<DatabaseConnection | null>(null)
+  const connections = ref<{ [key: string]: SavedConnection }>({})
+  const activeConnection = ref<ActiveConnection | null>(null)
   const isConnected = ref(false)
   const isConnecting = ref(false)
   const error = ref<string | null>(null)
 
-  const hasConnection = computed(() => isConnected.value && connectionData.value !== null)
+  const hasConnection = computed(() => isConnected.value && activeConnection.value !== null)
 
-  async function testConnection(connection: DatabaseConnection): Promise<boolean> {
+  async function loadConnections() {
+    try {
+      connections.value = await apiService.getConnections()
+    } catch (err: any) {
+      console.error('Failed to load connections:', err)
+    }
+  }
+
+  async function saveConnection(name: string, host: string, port: number): Promise<boolean> {
     error.value = null
     try {
-      const result = await apiService.testConnection(connection)
+      const result = await apiService.saveConnection(name, host, port)
+      if (result.success) {
+        await loadConnections()
+        return true
+      }
+      error.value = result.message
+      return false
+    } catch (err: any) {
+      error.value = err.response?.data?.message || err.message || 'Failed to save connection'
+      return false
+    }
+  }
+
+  async function saveUser(connectionName: string, username: string, password: string): Promise<boolean> {
+    error.value = null
+    try {
+      const result = await apiService.saveUser(connectionName, username, password)
+      if (result.success) {
+        await loadConnections()
+        return true
+      }
+      error.value = result.message
+      return false
+    } catch (err: any) {
+      error.value = err.response?.data?.message || err.message || 'Failed to save user'
+      return false
+    }
+  }
+
+  async function testConnection(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    database?: string
+  ): Promise<boolean> {
+    error.value = null
+    try {
+      const result = await apiService.testConnection(host, port, username, password, database)
       return result.success
     } catch (err: any) {
       error.value = err.response?.data?.message || err.message || 'Connection test failed'
@@ -22,22 +69,40 @@ export const useConnectionStore = defineStore('connection', () => {
     }
   }
 
-  async function connect(connection: DatabaseConnection): Promise<boolean> {
+  async function getUsersForConnection(connectionName: string): Promise<string[]> {
+    try {
+      return await apiService.getUsersForConnection(connectionName)
+    } catch (err: any) {
+      error.value = err.response?.data?.message || err.message || 'Failed to load users'
+      return []
+    }
+  }
+
+  async function listDatabases(connectionName: string, username: string): Promise<string[]> {
+    try {
+      return await apiService.listDatabases(connectionName, username)
+    } catch (err: any) {
+      error.value = err.response?.data?.message || err.message || 'Failed to list databases'
+      return []
+    }
+  }
+
+  async function activateConnection(connectionName: string, username: string, database: string): Promise<boolean> {
     isConnecting.value = true
     error.value = null
     try {
-      const result = await apiService.connect(connection)
+      const result = await apiService.activateConnection(connectionName, username, database)
       if (result.success) {
-        connectionData.value = connection
+        activeConnection.value = { connectionName, username, database }
         isConnected.value = true
-        // Store in localStorage for persistence
-        localStorage.setItem('db_connection', JSON.stringify({
-          host: connection.host,
-          port: connection.port,
-          database: connection.database,
-          username: connection.username
-          // Don't store password in localStorage
+
+        // Store in localStorage
+        localStorage.setItem('active_connection', JSON.stringify({
+          connectionName,
+          username,
+          database
         }))
+
         return true
       }
       error.value = result.message
@@ -50,39 +115,78 @@ export const useConnectionStore = defineStore('connection', () => {
     }
   }
 
+  async function switchDatabase(database: string): Promise<boolean> {
+    error.value = null
+    try {
+      const result = await apiService.switchDatabase(database)
+      if (result.success && activeConnection.value) {
+        activeConnection.value.database = database
+
+        // Update localStorage
+        localStorage.setItem('active_connection', JSON.stringify(activeConnection.value))
+
+        return true
+      }
+      error.value = result.message
+      return false
+    } catch (err: any) {
+      error.value = err.response?.data?.message || err.message || 'Failed to switch database'
+      return false
+    }
+  }
+
   async function disconnect(): Promise<void> {
     try {
       await apiService.disconnect()
     } catch (err: any) {
       console.error('Disconnect error:', err)
     } finally {
-      connectionData.value = null
+      activeConnection.value = null
       isConnected.value = false
-      localStorage.removeItem('db_connection')
+      localStorage.removeItem('active_connection')
     }
   }
 
-  function loadStoredConnection(): DatabaseConnection | null {
-    const stored = localStorage.getItem('db_connection')
+  async function loadActiveConnection(): Promise<void> {
+    const stored = localStorage.getItem('active_connection')
     if (stored) {
       try {
-        return JSON.parse(stored)
+        const parsed = JSON.parse(stored)
+        activeConnection.value = parsed
+        isConnected.value = true
       } catch {
-        return null
+        localStorage.removeItem('active_connection')
       }
     }
-    return null
+
+    // Also try to fetch from backend
+    try {
+      const backendConnection = await apiService.getActiveConnection()
+      if (backendConnection) {
+        activeConnection.value = backendConnection
+        isConnected.value = true
+      }
+    } catch {
+      // Ignore errors
+    }
   }
 
   return {
-    connectionData,
+    connections,
+    activeConnection,
     isConnected,
     isConnecting,
     error,
     hasConnection,
+    loadConnections,
+    saveConnection,
+    saveUser,
     testConnection,
-    connect,
+    getUsersForConnection,
+    listDatabases,
+    activateConnection,
+    switchDatabase,
     disconnect,
-    loadStoredConnection
+    loadActiveConnection
   }
 })

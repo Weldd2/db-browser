@@ -1,6 +1,8 @@
 import axios, { type AxiosInstance } from 'axios'
 import type {
   DatabaseConnection,
+  SavedConnection,
+  ActiveConnection,
   Schema,
   Table,
   TableStructure,
@@ -22,14 +24,72 @@ class ApiService {
   }
 
   // Connection endpoints
-  async testConnection(connection: DatabaseConnection): Promise<{ success: boolean; message: string }> {
-    const response = await this.client.post('/connection/test', connection)
+  async testConnection(
+    host: string,
+    port: number,
+    username: string,
+    password: string,
+    database?: string
+  ): Promise<{ success: boolean; message: string }> {
+    const response = await this.client.post('/connection/test', {
+      host,
+      port,
+      username,
+      password,
+      database
+    })
     return response.data
   }
 
-  async connect(connection: DatabaseConnection): Promise<{ success: boolean; message: string }> {
-    const response = await this.client.post('/connection/connect', connection)
+  async saveConnection(name: string, host: string, port: number): Promise<{ success: boolean; message: string }> {
+    const response = await this.client.post('/connection/save', { name, host, port })
     return response.data
+  }
+
+  async getConnections(): Promise<{ [key: string]: SavedConnection }> {
+    const response = await this.client.get('/connection/list')
+    return response.data.connections
+  }
+
+  async saveUser(connectionName: string, username: string, password: string): Promise<{ success: boolean; message: string }> {
+    const response = await this.client.post('/connection/user/save', {
+      connectionName,
+      username,
+      password
+    })
+    return response.data
+  }
+
+  async getUsersForConnection(connectionName: string): Promise<string[]> {
+    const response = await this.client.get(`/connection/user/list/${connectionName}`)
+    return response.data.users
+  }
+
+  async listDatabases(connectionName: string, username: string): Promise<string[]> {
+    const response = await this.client.post('/connection/databases', {
+      connectionName,
+      username
+    })
+    return response.data.databases
+  }
+
+  async activateConnection(connectionName: string, username: string, database: string): Promise<{ success: boolean; message: string }> {
+    const response = await this.client.post('/connection/activate', {
+      connectionName,
+      username,
+      database
+    })
+    return response.data
+  }
+
+  async switchDatabase(database: string): Promise<{ success: boolean; message: string }> {
+    const response = await this.client.post('/connection/database/switch', { database })
+    return response.data
+  }
+
+  async getActiveConnection(): Promise<ActiveConnection | null> {
+    const response = await this.client.get('/connection/active')
+    return response.data.connection
   }
 
   async disconnect(): Promise<{ success: boolean; message: string }> {

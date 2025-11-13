@@ -44,7 +44,7 @@
           <div
             v-for="(result, index) in queryStore.queryResult.results"
             :key="index"
-            class="border rounded-lg overflow-hidden"
+            class="border rounded-lg overflow-auto"
           >
             <div class="bg-muted px-4 py-2 flex items-center justify-between">
               <span class="text-xs font-mono">Requête #{{ index + 1 }}</span>
