@@ -89,6 +89,7 @@ import { vim } from '@replit/codemirror-vim'
 import { oneDark } from '@codemirror/theme-one-dark'
 import { useQueryStore } from '@/stores/query'
 import { useSchemaStore } from '@/stores/schema'
+import { useSqlAutocomplete } from '@/composables/useSqlAutocomplete'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import {
@@ -103,6 +104,7 @@ import {
 
 const queryStore = useQueryStore()
 const schemaStore = useSchemaStore()
+const { autocompleteExtension } = useSqlAutocomplete()
 const editorContainer = ref<HTMLElement | null>(null)
 const vimModeEnabled = ref(false)
 const schemaSearchQuery = ref('')
@@ -134,6 +136,7 @@ onMounted(() => {
   const extensions = [
     sql({ dialect: PostgreSQL }),
     oneDark,
+    autocompleteExtension,
     EditorView.updateListener.of((update) => {
       if (update.docChanged) {
         queryStore.setCurrentQuery(update.state.doc.toString())
@@ -208,6 +211,7 @@ watch(vimModeEnabled, (enabled) => {
   const extensions = [
     sql({ dialect: PostgreSQL }),
     oneDark,
+    autocompleteExtension,
     EditorView.updateListener.of((update) => {
       if (update.docChanged) {
         queryStore.setCurrentQuery(update.state.doc.toString())
