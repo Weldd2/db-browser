@@ -47,22 +47,31 @@ export function useSqlAutocomplete() {
   const schemaStore = useSchemaStore()
 
   /**
-   * Récupère toutes les tables disponibles pour l'autocomplétion
+   * Récupère les tables du schéma sélectionné en priorité, puis toutes les autres
    */
   const availableTables = computed(() => {
-    const allTables: Array<{ label: string; type: string; schema: string }> = []
+    const currentSchema = schemaStore.currentSchema
+    const priorityTables: Array<{ label: string; type: string; schema: string; boost: number }> = []
+    const otherTables: Array<{ label: string; type: string; schema: string; boost: number }> = []
 
     schemaStore.tables.forEach((tables, schema) => {
       tables.forEach(table => {
-        allTables.push({
+        const tableItem = {
           label: table.name,
           type: 'table',
-          schema: schema
-        })
+          schema: schema,
+          boost: schema === currentSchema ? 6 : 4
+        }
+
+        if (schema === currentSchema) {
+          priorityTables.push(tableItem)
+        } else {
+          otherTables.push(tableItem)
+        }
       })
     })
 
-    return allTables
+    return [...priorityTables, ...otherTables]
   })
 
   /**
@@ -114,13 +123,13 @@ export function useSqlAutocomplete() {
       })
     })
 
-    // Ajouter les tables
+    // Ajouter les tables (avec boost selon le schéma sélectionné)
     availableTables.value.forEach(table => {
       options.push({
         label: table.label,
         type: table.type,
         detail: `${table.schema}.${table.label}`,
-        boost: 4
+        boost: table.boost
       })
     })
 
