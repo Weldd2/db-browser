@@ -126,6 +126,44 @@ class ApiService {
     }
     return response.data.result
   }
+
+  // Save row changes
+  async saveRowChanges(data: {
+    schema: string
+    table: string
+    updates: Array<{ rowIndex: number; column: string; newValue: any }>
+    rows: any[]
+    columns: string[]
+    primaryKeyColumn?: string
+    originalPrimaryKeyValues?: Record<number, any>
+    tabId?: string
+  }): Promise<{ success: boolean; message: string }> {
+    const payload: any = {
+      schema: data.schema,
+      table: data.table,
+      updates: data.updates,
+      rows: data.rows,
+      columns: data.columns
+    }
+
+    // Explicitly include primary_key_column if provided
+    if (data.primaryKeyColumn) {
+      payload.primary_key_column = data.primaryKeyColumn
+    }
+
+    // Include original primary key values if provided
+    if (data.originalPrimaryKeyValues) {
+      payload.original_primary_key_values = data.originalPrimaryKeyValues
+    }
+
+    // Include tabId if provided
+    if (data.tabId) {
+      payload.tabId = data.tabId
+    }
+
+    const response = await this.client.post('/rows/update', payload)
+    return response.data
+  }
 }
 
 export const apiService = new ApiService()

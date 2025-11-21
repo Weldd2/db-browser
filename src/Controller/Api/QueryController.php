@@ -3,6 +3,7 @@
 namespace App\Controller\Api;
 
 use App\Service\DatabaseQueryService;
+use App\Service\DatabaseRowService;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -12,7 +13,8 @@ use Symfony\Component\Routing\Annotation\Route;
 class QueryController extends AbstractController
 {
     public function __construct(
-        private readonly DatabaseQueryService $queryService
+        private readonly DatabaseQueryService $queryService,
+        private readonly DatabaseRowService $rowService
     ) {
     }
 
@@ -91,6 +93,44 @@ class QueryController extends AbstractController
             'total_execution_time' => $totalTime,
             'results' => $results
         ]);
+    }
+
+    #[Route('/rows/update', name: 'update_rows', methods: ['POST'])]
+    public function updateRows(Request $request): JsonResponse
+    {
+        $data = json_decode($request->getContent(), true);
+
+        // Validate required fields
+        $required = ['schema', 'table', 'updates', 'rows', 'columns'];
+        foreach ($required as $field) {
+            if (!isset($data[$field])) {
+                return $this->json([
+                    'success' => false,
+                    'message' => "Missing required field: {$field}"
+                ], 400);
+            }
+        }
+
+        $tabId = $data['tabId'] ?? null;
+
+        try {
+            $result = $this->rowService->saveRowChanges($data, $tabId);
+            return $this->json([
+                'success' => true,
+                'message' => $result['message'],
+                'affected_rows' => $result['affected_rows'],
+                'execution_time' => $result['execution_time']
+            ]);
+        } catch (\Exception $e) {
+            return $this->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+                'error' => [
+                    'type' => get_class($e),
+                    'message' => $e->getMessage()
+                ]
+            ], 400);
+        }
     }
 
     private function splitStatements(string $query): array

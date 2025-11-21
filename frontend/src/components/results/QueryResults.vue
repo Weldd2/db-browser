@@ -5,6 +5,17 @@
       <h3 class="text-sm font-semibold">Résultats</h3>
       <div class="flex items-center gap-2">
         <Button
+          v-if="resultsStore.hasModifications()"
+          @click="saveChanges"
+          :disabled="isSaving"
+          variant="default"
+          size="sm"
+          class="bg-green-600 hover:bg-green-700"
+        >
+          <span v-if="!isSaving">💾 Enregistrer ({{ resultsStore.modificationsList.length }})</span>
+          <span v-else>Enregistrement...</span>
+        </Button>
+        <Button
           v-if="queryStore.queryHistory.length > 0"
           @click="showHistory = !showHistory"
           variant="outline"
@@ -81,19 +92,13 @@
                           :key="rowIndex"
                           class="hover:bg-muted/50 border-b"
                         >
-                          <td
+                          <Cell
                             v-for="column in result.result.columns"
                             :key="column"
-                            class="px-4 py-2 whitespace-nowrap"
-                          >
-                            <span v-if="row[column] === null" class="text-muted-foreground italic"
-                              >NULL</span
-                            >
-                            <span v-else-if="typeof row[column] === 'boolean'">
-                              {{ row[column] ? 'true' : 'false' }}
-                            </span>
-                            <span v-else>{{ row[column] }}</span>
-                          </td>
+                            :value="row[column]"
+                            :column="column"
+                            :row-index="rowIndex"
+                          />
                         </tr>
                       </tbody>
                     </table>
@@ -140,17 +145,13 @@
                 :key="index"
                 class="hover:bg-muted/50 border-b"
               >
-                <td
+                <Cell
                   v-for="column in queryStore.queryResult.columns"
                   :key="column"
-                  class="px-4 py-2 whitespace-nowrap"
-                >
-                  <span v-if="row[column] === null" class="text-muted-foreground italic">NULL</span>
-                  <span v-else-if="typeof row[column] === 'boolean'">
-                    {{ row[column] ? 'true' : 'false' }}
-                  </span>
-                  <span v-else>{{ row[column] }}</span>
-                </td>
+                  :value="row[column]"
+                  :column="column"
+                  :row-index="index"
+                />
               </tr>
             </tbody>
           </table>
@@ -223,8 +224,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useQueryStore } from '@/stores/query'
+import { useResultsStore } from '@/stores/results'
+import { useTabsStore } from '@/stores/tabs'
 import type { QueryHistoryItem } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -236,9 +239,23 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import Cell from './Cell.vue'
 
 const queryStore = useQueryStore()
+const resultsStore = useResultsStore()
 const showHistory = ref(false)
+const isSaving = ref(false)
+
+// Watch for query result changes and save original rows
+watch(
+  () => queryStore.queryResult,
+  (newResult) => {
+    if (newResult && 'rows' in newResult && newResult.rows) {
+      // Store original rows when results change
+      resultsStore.setOriginalRows(newResult.rows)
+    }
+  }
+)
 
 const emit = defineEmits<{
   selectQuery: [query: string]
@@ -255,5 +272,63 @@ function formatDate(date: Date): string {
 function selectHistoryItem(item: QueryHistoryItem) {
   emit('selectQuery', item.query)
   showHistory.value = false
+}
+
+async function saveChanges() {
+  isSaving.value = true
+  try {
+    // Get current query result info
+    const result = queryStore.queryResult
+    if (!result || !('rows' in result)) {
+      throw new Error('Aucun résultat à modifier')
+    }
+
+    // Try to extract schema and table from the last query
+    const lastQuery = queryStore.currentQuery.toLowerCase()
+    const fromMatch = lastQuery.match(/from\s+(?:(?:public|[\w_]+)\.)?([\w_]+)/i)
+    const schemaMatch = lastQuery.match(/from\s+([\w_]+)\.([\w_]+)/i)
+
+    const schema = schemaMatch ? schemaMatch[1] : (queryStore.searchPath || 'public')
+    const table = schemaMatch ? schemaMatch[2] : fromMatch ? fromMatch[1] : null
+
+    if (!table) {
+      throw new Error(
+        'Impossible de déterminer la table. Assurez-vous que votre requête contient FROM.',
+      )
+    }
+
+    // Fetch table structure to get primary key column
+    const tabsStore = useTabsStore()
+    const apiService = (await import('@/services/api')).apiService
+    const tableStructure = await apiService.getTableStructure(
+      schema,
+      table,
+      tabsStore.activeTabId || undefined,
+    )
+
+    // Extract primary key column from indexes
+    const primaryKeyIndex = tableStructure.indexes.find((idx: any) => {
+      return idx.primary === true || idx.primary === 1 || idx.primary === '1'
+    })
+    const primaryKeyColumn = primaryKeyIndex?.column || undefined
+
+    const modificationsCount = resultsStore.modificationsList.length
+
+    // Call the store's saveChanges method with primary key
+    await resultsStore.saveChanges(
+      schema,
+      table,
+      result.rows,
+      result.columns,
+      primaryKeyColumn,
+      tabsStore.activeTabId || undefined,
+    )
+  } catch (error: any) {
+    const errorMsg = error.message || error.response?.data?.message || 'Erreur inconnue'
+    console.error('Save error:', error)
+    alert(`✗ Erreur lors de l'enregistrement:\n${errorMsg}`)
+  } finally {
+    isSaving.value = false
+  }
 }
 </script>

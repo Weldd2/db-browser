@@ -9,11 +9,11 @@ use Symfony\Component\HttpFoundation\RequestStack;
 class DatabaseConnectionService
 {
     private array $connections = []; // tabId => Connection
-    private const SESSION_KEY_CONNECTIONS = 'db_connections';
     private const SESSION_KEY_ACTIVE_CONNECTIONS = 'db_active_connections'; // tabId => connection info
 
     public function __construct(
-        private readonly RequestStack $requestStack
+        private readonly RequestStack $requestStack,
+        private readonly \Doctrine\ORM\EntityManagerInterface $entityManager
     ) {
     }
 
@@ -57,16 +57,18 @@ class DatabaseConnectionService
      */
     public function saveConnection(string $connectionName, string $host, int $port): void
     {
-        $session = $this->requestStack->getSession();
-        $connections = $session->get(self::SESSION_KEY_CONNECTIONS, []);
+        $connection = $this->entityManager->getRepository(\App\Entity\SavedConnection::class)->findOneBy(['name' => $connectionName]);
 
-        $connections[$connectionName] = [
-            'host' => $host,
-            'port' => $port,
-            'users' => [] // Store users used with this connection
-        ];
+        if (!$connection) {
+            $connection = new \App\Entity\SavedConnection();
+            $connection->setName($connectionName);
+        }
 
-        $session->set(self::SESSION_KEY_CONNECTIONS, $connections);
+        $connection->setHost($host);
+        $connection->setPort($port);
+
+        $this->entityManager->persist($connection);
+        $this->entityManager->flush();
     }
 
     /**
@@ -74,8 +76,23 @@ class DatabaseConnectionService
      */
     public function getConnections(): array
     {
-        $session = $this->requestStack->getSession();
-        return $session->get(self::SESSION_KEY_CONNECTIONS, []);
+        $connections = $this->entityManager->getRepository(\App\Entity\SavedConnection::class)->findAll();
+        
+        $result = [];
+        foreach ($connections as $connection) {
+            $users = [];
+            foreach ($connection->getSavedUsers() as $user) {
+                $users[] = $user->getUsername();
+            }
+            
+            $result[$connection->getName()] = [
+                'host' => $connection->getHost(),
+                'port' => $connection->getPort(),
+                'users' => $users
+            ];
+        }
+        
+        return $result;
     }
 
     /**
@@ -83,23 +100,28 @@ class DatabaseConnectionService
      */
     public function saveUser(string $connectionName, string $username, string $password): void
     {
-        $session = $this->requestStack->getSession();
-        $connections = $session->get(self::SESSION_KEY_CONNECTIONS, []);
+        $connection = $this->entityManager->getRepository(\App\Entity\SavedConnection::class)->findOneBy(['name' => $connectionName]);
 
-        if (!isset($connections[$connectionName])) {
+        if (!$connection) {
             throw new \RuntimeException("Connection '$connectionName' not found");
         }
 
-        // Add user to the connection if not already present
-        if (!in_array($username, $connections[$connectionName]['users'])) {
-            $connections[$connectionName]['users'][] = $username;
+        $user = $this->entityManager->getRepository(\App\Entity\SavedUser::class)->findOneBy([
+            'savedConnection' => $connection,
+            'username' => $username
+        ]);
+
+        if (!$user) {
+            $user = new \App\Entity\SavedUser();
+            $user->setSavedConnection($connection);
+            $user->setUsername($username);
+            $connection->addSavedUser($user);
         }
 
-        // Store the password separately (indexed by connection:user)
-        $userKey = $connectionName . ':' . $username;
-        $session->set('user_password_' . $userKey, $password);
+        $user->setPassword($password);
 
-        $session->set(self::SESSION_KEY_CONNECTIONS, $connections);
+        $this->entityManager->persist($user);
+        $this->entityManager->flush();
     }
 
     /**
@@ -107,8 +129,18 @@ class DatabaseConnectionService
      */
     public function getUsersForConnection(string $connectionName): array
     {
-        $connections = $this->getConnections();
-        return $connections[$connectionName]['users'] ?? [];
+        $connection = $this->entityManager->getRepository(\App\Entity\SavedConnection::class)->findOneBy(['name' => $connectionName]);
+        
+        if (!$connection) {
+            return [];
+        }
+
+        $users = [];
+        foreach ($connection->getSavedUsers() as $user) {
+            $users[] = $user->getUsername();
+        }
+        
+        return $users;
     }
 
     /**
@@ -116,26 +148,28 @@ class DatabaseConnectionService
      */
     public function setActiveConnection(string $connectionName, string $username, string $database, ?string $tabId = null): void
     {
-        $session = $this->requestStack->getSession();
-        $connections = $session->get(self::SESSION_KEY_CONNECTIONS, []);
+        $connectionEntity = $this->entityManager->getRepository(\App\Entity\SavedConnection::class)->findOneBy(['name' => $connectionName]);
 
-        if (!isset($connections[$connectionName])) {
+        if (!$connectionEntity) {
             throw new \RuntimeException("Connection '$connectionName' not found");
         }
 
-        $connection = $connections[$connectionName];
-        $userKey = $connectionName . ':' . $username;
-        $password = $session->get('user_password_' . $userKey);
+        $userEntity = $this->entityManager->getRepository(\App\Entity\SavedUser::class)->findOneBy([
+            'savedConnection' => $connectionEntity,
+            'username' => $username
+        ]);
 
-        if (!$password) {
-            throw new \RuntimeException("No password found for user '$username' on connection '$connectionName'");
+        if (!$userEntity) {
+            throw new \RuntimeException("User '$username' not found for connection '$connectionName'");
         }
+
+        $password = $userEntity->getPassword();
 
         // Create actual connection
         $connectionParams = [
             'driver' => 'pdo_pgsql',
-            'host' => $connection['host'],
-            'port' => $connection['port'],
+            'host' => $connectionEntity->getHost(),
+            'port' => $connectionEntity->getPort(),
             'dbname' => $database,
             'user' => $username,
             'password' => $password,
@@ -149,6 +183,7 @@ class DatabaseConnectionService
             $this->connections[$tabKey] = $newConnection;
 
             // Store connection info in session
+            $session = $this->requestStack->getSession();
             $activeConnections = $session->get(self::SESSION_KEY_ACTIVE_CONNECTIONS, []);
             $activeConnections[$tabKey] = [
                 'connectionName' => $connectionName,
@@ -208,26 +243,28 @@ class DatabaseConnectionService
      */
     public function listDatabases(string $connectionName, string $username): array
     {
-        $session = $this->requestStack->getSession();
-        $connections = $session->get(self::SESSION_KEY_CONNECTIONS, []);
+        $connectionEntity = $this->entityManager->getRepository(\App\Entity\SavedConnection::class)->findOneBy(['name' => $connectionName]);
 
-        if (!isset($connections[$connectionName])) {
+        if (!$connectionEntity) {
             throw new \RuntimeException("Connection '$connectionName' not found");
         }
 
-        $connection = $connections[$connectionName];
-        $userKey = $connectionName . ':' . $username;
-        $password = $session->get('user_password_' . $userKey);
+        $userEntity = $this->entityManager->getRepository(\App\Entity\SavedUser::class)->findOneBy([
+            'savedConnection' => $connectionEntity,
+            'username' => $username
+        ]);
 
-        if (!$password) {
-            throw new \RuntimeException("No password found for user '$username'");
+        if (!$userEntity) {
+            throw new \RuntimeException("User '$username' not found for connection '$connectionName'");
         }
+
+        $password = $userEntity->getPassword();
 
         // Connect to postgres database to list all databases
         $connectionParams = [
             'driver' => 'pdo_pgsql',
-            'host' => $connection['host'],
-            'port' => $connection['port'],
+            'host' => $connectionEntity->getHost(),
+            'port' => $connectionEntity->getPort(),
             'dbname' => 'postgres',
             'user' => $username,
             'password' => $password,
